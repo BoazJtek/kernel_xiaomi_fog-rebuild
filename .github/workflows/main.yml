@@ -1,4 +1,4 @@
-name: Build BoazJtek Core Build + SuSFS (fog)
+name: Build BoazJtek Core Build KSU-Next + SuSFS (fog)
 
 on:
   workflow_dispatch:
@@ -25,25 +25,97 @@ jobs:
           REPO_GL="azure-clang"
           git clone --depth=1 -b main "https://${HOST_GL}/${USER_GL}/${REPO_GL}.git" clang-llvm
 
-      - name: Integrate KernelSU + SuSFS 4.19
+      - name: Integrate KernelSU-Next (Legacy) + SuSFS 4.19
         run: |
           SUB_RAW="raw"
           DOM_GH="githubusercontent.com"
           HOST_GL="gitlab.com"
 
-          # 1. Setup KernelSU (v0.9.5 non-GKI tag na 100% tugma sa susfs4ksu kernel-4.19 patch)
-          curl -LSs "https://${SUB_RAW}.${DOM_GH}/tiann/KernelSU/main/kernel/setup.sh" | bash -s v0.9.5
+          # 1. Setup official KernelSU-Next (legacy branch - tugma sa latest KernelSU-Next Manager)
+          curl -LSs "https://${SUB_RAW}.${DOM_GH}/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" | bash -s legacy
 
-          # 2. Clone susfs4ksu kernel-4.19 branch at i-apply pareho sa kernel at KernelSU
+          # 2. Apply susfs4ksu kernel-4.19 sa kernel source
           git clone --depth=1 -b kernel-4.19 "https://${HOST_GL}/simonpunk/susfs4ksu.git" susfs4ksu
           cp -r susfs4ksu/kernel_patches/fs/* fs/
           cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
           patch -p1 --fuzz=3 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
 
-          cp susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch KernelSU/
-          (cd KernelSU && patch -p1 --fuzz=3 < 10_enable_susfs_for_ksu.patch)
+          # 3. I-bridge ang SuSFS sa KernelSU-Next modular layout (selinux, supercall, Kconfig)
+          python3 - << 'PY'
+          import re
 
-          # 3. Configure defconfig (BoazJtek Core Build + KSU + SuSFS)
+          # A. Append SuSFS Kconfig menu sa KernelSU-Next/kernel/Kconfig
+          kcfg_path = "KernelSU-Next/kernel/Kconfig"
+          kcfg = open(kcfg_path, "r", encoding="utf-8").read()
+          susfs_kcfg = """
+          menu "KernelSU - SUSFS"
+          config KSU_SUSFS
+              bool "KernelSU addon - SUSFS"
+              depends on KSU
+              default y
+          config KSU_SUSFS_SUS_PATH
+              bool "Enable to hide suspicious path"
+              depends on KSU_SUSFS
+              default y
+          config KSU_SUSFS_SUS_MOUNT
+              bool "Enable to hide suspicious mounts"
+              depends on KSU_SUSFS
+              default y
+          config KSU_SUSFS_TRY_UMOUNT
+              bool "Enable to use ksu's try_umount"
+              depends on KSU_SUSFS
+              default y
+          config KSU_SUSFS_SPOOF_UNAME
+              bool "Enable to spoof uname"
+              depends on KSU_SUSFS
+              default y
+          config KSU_SUSFS_ENABLE_LOG
+              bool "Enable logging susfs log to kernel"
+              depends on KSU_SUSFS
+              default y
+          config KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+              bool "Enable to automatically hide ksu and susfs symbols"
+              depends on KSU_SUSFS
+              default y
+          config KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
+              bool "Enable to spoof /proc/bootconfig or /proc/cmdline"
+              depends on KSU_SUSFS
+              default y
+          config KSU_SUSFS_OPEN_REDIRECT
+              bool "Enable to redirect a path to be opened with another path"
+              depends on KSU_SUSFS
+              default y
+          config KSU_SUSFS_SUS_MAP
+              bool "Enable to hide some mmapped realfile"
+              depends on KSU_SUSFS
+              default y
+          endmenu
+          """
+          open(kcfg_path, "w", encoding="utf-8").write(kcfg + susfs_kcfg)
+
+          # B. Append SuSFS SELinux helpers sa KernelSU-Next/kernel/selinux/selinux.c
+          sel_path = "KernelSU-Next/kernel/selinux/selinux.c"
+          sel = open(sel_path, "r", encoding="utf-8").read()
+          patch_txt = open("susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch", "r", encoding="utf-8").read()
+          m = re.search(r"diff --git a/kernel/selinux/selinux\.c.*?(?=diff --git|\Z)", patch_txt, re.S)
+          if m:
+              added = [line[1:] for line in m.group(0).splitlines() if line.startswith("+") and not line.startswith("+++")]
+              if added:
+                  sel += "\n#ifdef CONFIG_KSU_SUSFS\n" + "\n".join(added) + "\n#endif\n"
+                  open(sel_path, "w", encoding="utf-8").write(sel)
+
+          # C. Declare SuSFS helpers sa KernelSU-Next/kernel/selinux/selinux.h
+          selh_path = "KernelSU-Next/kernel/selinux/selinux.h"
+          selh = open(selh_path, "r", encoding="utf-8").read()
+          mh = re.search(r"diff --git a/kernel/selinux/selinux\.h.*?(?=diff --git|\Z)", patch_txt, re.S)
+          if mh:
+              added_h = [line[1:] for line in mh.group(0).splitlines() if line.startswith("+") and not line.startswith("+++")]
+              if added_h:
+                  selh += "\n#ifdef CONFIG_KSU_SUSFS\n" + "\n".join(added_h) + "\n#endif\n"
+                  open(selh_path, "w", encoding="utf-8").write(selh)
+          PY
+
+          # 4. Configure defconfig (BoazJtek Core Build + KSU-Next + SuSFS)
           sed -i 's/CONFIG_LOCALVERSION="-Checkmate-mk2"/CONFIG_LOCALVERSION="-BoazJtek-Core-Build"/' arch/arm64/configs/vendor/fog-perf_defconfig
           cat << 'EOF' >> arch/arm64/configs/vendor/fog-perf_defconfig
           CONFIG_KPROBES=y
@@ -63,7 +135,7 @@ jobs:
           CONFIG_KSU_SUSFS_SUS_MAP=y
           EOF
 
-      - name: Compile Kernel (4.19.325-BoazJtek-Core-Build)
+      - name: Compile Kernel (4.19.328-BoazJtek-Core-Build)
         run: |
           export KBUILD_BUILD_USER=BoazJtek
           export KBUILD_BUILD_HOST=Core-Build
@@ -75,7 +147,7 @@ jobs:
           HOST_GH="github.com"
           git clone --depth=1 -b andro "https://${HOST_GH}/r0ddty/AnyKernel3-680.git" AnyKernel3
           cp out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
-          sed -i 's/kernel.string=.*/kernel.string=4.19.325-BoazJtek Core Build (KSU + SuSFS)/' AnyKernel3/anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=4.19.328-BoazJtek Core Build (KSU-Next + SuSFS)/' AnyKernel3/anykernel.sh
           cat << 'EOF' > AnyKernel3/banner
           ╔═══════════════════════════════════════════╗
           ║   ____                   _ _       _      ║
@@ -85,15 +157,15 @@ jobs:
           ║  |____/ \___/ \__,_/___|_|\__\___|_|\_\   ║
           ║                                           ║
           ║   BOAZJTEK CORE BUILD | REDMI 10C (FOG)   ║
-          ║          KSU v0.9.5 + SuSFS 4.19          ║
+          ║      KSU-Next (Legacy) + SuSFS 4.19       ║
           ╚═══════════════════════════════════════════╝
           EOF
           cd AnyKernel3
           BUILDDATE=$(date +%Y%m%d)
-          zip -r9 "../BoazJtek-Core-Build-SuSFS-fog-${BUILDDATE}.zip" . -x ".git*" -x "README.md" -x "*.zip"
+          zip -r9 "../BoazJtek-Core-Build-KSUNext-SuSFS-fog-${BUILDDATE}.zip" . -x ".git*" -x "README.md" -x "*.zip"
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BoazJtek-Core-Build-SuSFS-fog
-          path: BoazJtek-Core-Build-SuSFS-fog-*.zip
+          name: BoazJtek-Core-Build-KSUNext-SuSFS-fog
+          path: BoazJtek-Core-Build-KSUNext-SuSFS-fog-*.zip
