@@ -32,10 +32,10 @@ jobs:
           HOST_GH="github.com"
           HOST_GL="gitlab.com"
 
-          # Setup KernelSU-Next base at palitan ng built-in SuSFS branch
+          # Setup base Makefile/Kconfig gamit ang official script, tapos i-clone ang WildPlusKernel/KernelSU-Next (built-in SuSFS)
           curl -LSs "https://${SUB_RAW}.${DOM_GH}/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" | bash -s legacy
           rm -rf KernelSU-Next
-          git clone --depth=1 -b legacy-susfs "https://${HOST_GH}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next || git clone --depth=1 -b dev-susfs "https://${HOST_GH}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next
+          git clone --depth=1 -b next-susfs "https://${HOST_GH}/WildPlusKernel/KernelSU-Next.git" KernelSU-Next || git clone --depth=1 -b dev-susfs "https://${HOST_GH}/WildPlusKernel/KernelSU-Next.git" KernelSU-Next
 
           # 4.19 compatibility shim kung hanapin ang linux/pgtable.h
           if [ ! -f include/linux/pgtable.h ]; then
