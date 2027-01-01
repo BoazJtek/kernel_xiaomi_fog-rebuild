@@ -25,35 +25,50 @@ jobs:
           REPO_GL="azure-clang"
           git clone --depth=1 -b main "https://${HOST_GL}/${USER_GL}/${REPO_GL}.git" clang-llvm
 
-      - name: Integrate KernelSU-Next + SuSFS 4.19
+      - name: Integrate KernelSU-Next (Legacy) + SuSFS 4.19
         run: |
           SUB_RAW="raw"
           DOM_GH="githubusercontent.com"
-          HOST_GH="github.com"
           HOST_GL="gitlab.com"
 
-          # Setup base Makefile/Kconfig gamit ang official script, tapos i-clone ang WildPlusKernel/KernelSU-Next (built-in SuSFS)
+          # 1. Setup official KernelSU-Next (legacy branch)
           curl -LSs "https://${SUB_RAW}.${DOM_GH}/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" | bash -s legacy
-          rm -rf KernelSU-Next
-          git clone --depth=1 -b next-susfs "https://${HOST_GH}/WildPlusKernel/KernelSU-Next.git" KernelSU-Next || git clone --depth=1 -b dev-susfs "https://${HOST_GH}/WildPlusKernel/KernelSU-Next.git" KernelSU-Next
 
-          # 4.19 compatibility shim kung hanapin ang linux/pgtable.h
-          if [ ! -f include/linux/pgtable.h ]; then
-            cat << 'SHIM' > include/linux/pgtable.h
-          #ifndef _LINUX_PGTABLE_SHIM_H
-          #define _LINUX_PGTABLE_SHIM_H
-          #include <asm/pgtable.h>
-          #endif
-          SHIM
-          fi
-
-          # Clone susfs4ksu kernel-4.19 branch at i-apply sa kernel source
+          # 2. Clone official susfs4ksu (kernel-4.19) at i-apply sa kernel source
           git clone --depth=1 -b kernel-4.19 "https://${HOST_GL}/simonpunk/susfs4ksu.git" susfs4ksu
           cp -r susfs4ksu/kernel_patches/fs/* fs/
           cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
           patch -p1 --fuzz=3 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
 
-          # Configure defconfig (BoazJtek Core Build + KSU + SuSFS)
+          # 3. I-apply ang SuSFS KSU patch nang walang brute-force fuzz sa selinux.c
+          cp susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch KernelSU-Next/
+          (cd KernelSU-Next && patch -p1 --no-backup-if-mismatch < 10_enable_susfs_for_ksu.patch || true)
+
+          # 4. Auto-fix kung na-inject sa loob ng function body sa selinux.c
+          python3 - << 'PY'
+          import os, re
+          sel_path = "KernelSU-Next/kernel/selinux/selinux.c"
+          if os.path.exists(sel_path):
+              txt = open(sel_path, "r", encoding="utf-8").read()
+              if "susfs_is_sid_equal" in txt:
+                  # Reset selinux.c kung nag-partial patch sa loob ng function, tapos i-append sa dulo ng file
+                  os.system("git -C KernelSU-Next checkout -- kernel/selinux/selinux.c")
+                  clean = open(sel_path, "r", encoding="utf-8").read()
+                  patch_txt = open("susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch", "r", encoding="utf-8").read()
+                  # Kunin ang added lines (+) para sa selinux.c mula sa patch
+                  m = re.search(r"diff --git a/kernel/selinux/selinux\.c.*?(?=diff --git|\Z)", patch_txt, re.S)
+                  if m:
+                      added = []
+                      for line in m.group(0).splitlines():
+                          if line.startswith("+") and not line.startswith("+++"):
+                              added.append(line[1:])
+                      if added:
+                          clean += "\n#ifdef CONFIG_KSU_SUSFS\n" + "\n".join(added) + "\n#endif\n"
+                          open(sel_path, "w", encoding="utf-8").write(clean)
+                          print("Safely appended SuSFS helpers to selinux.c!")
+          PY
+
+          # 5. Configure defconfig (BoazJtek Core Build + KSU + SuSFS)
           sed -i 's/CONFIG_LOCALVERSION="-Checkmate-mk2"/CONFIG_LOCALVERSION="-BoazJtek-Core-Build"/' arch/arm64/configs/vendor/fog-perf_defconfig
           cat << 'EOF' >> arch/arm64/configs/vendor/fog-perf_defconfig
           CONFIG_KPROBES=y
