@@ -40,7 +40,7 @@ jobs:
           cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
           patch -p1 --fuzz=3 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
 
-          # 3. I-append nang malinis ang SuSFS Kconfig at SELinux helpers sa KernelSU-Next
+          # 3. I-append nang malinis ang SuSFS Kconfig, SELinux helpers, at umount bridges sa KernelSU-Next
           cat << 'KCFG' >> KernelSU-Next/kernel/Kconfig
 
           menu "KernelSU - SUSFS"
@@ -102,6 +102,7 @@ jobs:
           cat << 'SELC' >> KernelSU-Next/kernel/selinux/selinux.c
 
           #ifdef CONFIG_KSU_SUSFS
+          #include <linux/susfs.h>
           #define KERNEL_INIT_DOMAIN "u:r:init:s0"
           #define KERNEL_ZYGOTE_DOMAIN "u:r:zygote:s0"
           #define KERNEL_SU_DOMAIN "u:r:su:s0"
@@ -138,6 +139,15 @@ jobs:
           bool susfs_is_current_init_domain(void) {
           	u32 init_sid = susfs_get_sid_from_name(KERNEL_INIT_DOMAIN);
           	return init_sid && current_sid() == init_sid;
+          }
+
+          void ksu_try_umount(const char *mnt, bool check_mnt, int flags) {
+          }
+
+          void susfs_try_umount_all(uid_t uid) {
+          #ifdef CONFIG_KSU_SUSFS_TRY_UMOUNT
+          	susfs_try_umount(uid);
+          #endif
           }
           #endif
           SELC
