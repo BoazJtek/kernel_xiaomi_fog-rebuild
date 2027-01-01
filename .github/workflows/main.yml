@@ -157,9 +157,16 @@ jobs:
           SELC
 
           # 5. Idagdag ang susfs_init() sa KernelSU-Next/kernel/core/init.c
-          echo "aW5pdF9wID0gIktlcm5lbFNVLU5leHQva2VybmVsL2NvcmUvaW5pdC5jIgpzID0gb3Blbihpbml0X3AsICJyIiwgZW5jb2Rpbmc9InV0Zi04IikucmVhZCgpCmlmICJzdXNmc19pbml0IiBub3QgaW4gczoKICAgIHMgPSAiI2lmZGVmIENPTkZJR19LU1VfU1VTRlNcbiNpbmNsdWRlIDxsaW51eC9zdXNmcy5oPlxuI2VuZGlmXG4iICsgcwogICAgcyA9IHMucmVwbGFjZSgia3N1X3N1cGVyY2FsbHNfaW5pdCgpOyIsICJrc3Vfc3VwZXJjYWxsc19pbml0KCk7XG4jaWZkZWYgQ09ORklHX0tTVV9TVVNGU1xuXHRzdXNmc19pbml0KCk7XG4jZW5kaWYiLCAxKQogICAgb3Blbihpbml0X3AsICJ3IiwgZW5jb2Rpbmc9InV0Zi04Iikud3JpdGUocykK" | base64 -d | python3
+          python3 - << 'PY'
+          init_p = "KernelSU-Next/kernel/core/init.c"
+          s = open(init_p, "r", encoding="utf-8").read()
+          if "susfs_init" not in s:
+              s = "#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs.h>\n#endif\n" + s
+              s = s.replace("ksu_supercalls_init();", "ksu_supercalls_init();\n#ifdef CONFIG_KSU_SUSFS\n\tsusfs_init();\n#endif", 1)
+              open(init_p, "w", encoding="utf-8").write(s)
+          PY
 
-          # 6. Idagdag ang prctl(0xdeadbeef) handler sa supercall.c at i-hook sa kernel/sys.c
+          # 6. Idagdag ang prctl(0xdeadbeef) at SYS_reboot(0xDEADBEEF, 0xFAFAFAFA) handlers sa supercall.c
           cat << 'PRCTL_H' >> KernelSU-Next/kernel/supercall/supercall.c
 
           #ifdef CONFIG_KSU_SUSFS
@@ -242,13 +249,71 @@ jobs:
           	return -ENOSYS;
           }
           EXPORT_SYMBOL(ksu_handle_prctl_susfs);
+
+          struct boazjtek_susfs_ver {
+          	char buf[16];
+          	int err;
+          };
+          struct boazjtek_susfs_feat {
+          	char buf[8192];
+          	int err;
+          };
+          int ksu_handle_susfs_reboot(int magic2, unsigned int cmd, void __user *uarg) {
+          	if (magic2 != (int)0xFAFAFAFA) return 0;
+          	if (current_uid().val != 0) return 1;
+          	if (cmd == CMD_SUSFS_SHOW_VERSION) {
+          		struct boazjtek_susfs_ver v;
+          		memset(&v, 0, sizeof(v));
+          		strlcpy(v.buf, SUSFS_VERSION, sizeof(v.buf));
+          		if (copy_to_user(uarg, &v, sizeof(v))) pr_err("susfs: reboot ver copy fail\n");
+          		return 1;
+          	}
+          	if (cmd == CMD_SUSFS_SHOW_VARIANT) {
+          		struct boazjtek_susfs_ver v;
+          		memset(&v, 0, sizeof(v));
+          		strlcpy(v.buf, SUSFS_VARIANT, sizeof(v.buf));
+          		if (copy_to_user(uarg, &v, sizeof(v))) pr_err("susfs: reboot var copy fail\n");
+          		return 1;
+          	}
+          	if (cmd == CMD_SUSFS_SHOW_ENABLED_FEATURES) {
+          		struct boazjtek_susfs_feat f;
+          		memset(&f, 0, sizeof(f));
+          		strlcpy(f.buf, "CONFIG_KSU_SUSFS_SUS_PATH\nCONFIG_KSU_SUSFS_SUS_MOUNT\nCONFIG_KSU_SUSFS_TRY_UMOUNT\nCONFIG_KSU_SUSFS_SPOOF_UNAME\nCONFIG_KSU_SUSFS_ENABLE_LOG\nCONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS\nCONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG\nCONFIG_KSU_SUSFS_OPEN_REDIRECT\n", sizeof(f.buf));
+          		if (copy_to_user(uarg, &f, sizeof(f))) pr_err("susfs: reboot feat copy fail\n");
+          		return 1;
+          	}
+          	return 1;
+          }
           #endif
           PRCTL_H
 
-          echo "aW1wb3J0IHJlCnN5c19wID0gImtlcm5lbC9zeXMuYyIKcyA9IG9wZW4oc3lzX3AsICJyIiwgZW5jb2Rpbmc9InV0Zi04IikucmVhZCgpCmlmICJrc3VfaGFuZGxlX3ByY3RsX3N1c2ZzIiBub3QgaW4gczoKICAgIGRlY2wgPSAiI2lmZGVmIENPTkZJR19LU1VfU1VTRlNcbmV4dGVybiBpbnQga3N1X2hhbmRsZV9wcmN0bF9zdXNmcyhpbnQgb3B0aW9uLCB1bnNpZ25lZCBsb25nIGFyZzIsIHVuc2lnbmVkIGxvbmcgYXJnMywgdW5zaWduZWQgbG9uZyBhcmc0LCB1bnNpZ25lZCBsb25nIGFyZzUpO1xuI2VuZGlmXG4iCiAgICBzID0gcmUuc3ViKHInKFNZU0NBTExfREVGSU5FNVwocHJjdGwsXHMqaW50LFxzKm9wdGlvbixccyp1bnNpZ25lZCBsb25nLFxzKmFyZzIsXHMqdW5zaWduZWQgbG9uZyxccyphcmczLFxzKnVuc2lnbmVkIGxvbmcsXHMqYXJnNCxccyp1bnNpZ25lZCBsb25nLFxzKmFyZzVcKVxzKlx7KScsIGRlY2wgKyByJ1wxXG4jaWZkZWYgQ09ORklHX0tTVV9TVVNGU1xuXHRpZiAob3B0aW9uID09IDB4ZGVhZGJlZWYgJiYga3N1X2hhbmRsZV9wcmN0bF9zdXNmcyhvcHRpb24sIGFyZzIsIGFyZzMsIGFyZzQsIGFyZzUpID09IDApXG5cdFx0cmV0dXJuIDA7XG4jZW5kaWYnLCBzLCBjb3VudD0xKQogICAgb3BlbihzeXNfcCwgInciLCBlbmNvZGluZz0idXRmLTgiKS53cml0ZShzKQogICAgcHJpbnQoIkhvb2tlZCBrc3VfaGFuZGxlX3ByY3RsX3N1c2ZzIGluIGtlcm5lbC9zeXMuYyEiKQo=" | base64 -d | python3
+          python3 - << 'PY'
+          import re
+          sp_p = "KernelSU-Next/kernel/supercall/supercall.c"
+          sp = open(sp_p, "r", encoding="utf-8").read()
+          if "ksu_handle_susfs_reboot" in sp and "ksu_handle_susfs_reboot(magic2" not in sp:
+              decl = "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_susfs_reboot(int magic2, unsigned int cmd, void __user *uarg);\n#endif\n"
+              sp = decl + sp.replace(
+                  "if (magic2 == KSU_INSTALL_MAGIC2) {",
+                  "#ifdef CONFIG_KSU_SUSFS\n\tif (ksu_handle_susfs_reboot(magic2, cmd, (void __user *)*arg))\n\t\treturn 0;\n#endif\n\tif (magic2 == KSU_INSTALL_MAGIC2) {",
+                  1
+              )
+              open(sp_p, "w", encoding="utf-8").write(sp)
+              print("Hooked ksu_handle_susfs_reboot in supercall.c!")
 
-          # 6b. Native SYS_reboot(0xDEADBEEF, 0xFAFAFAFA, 0x555e1..0x555e3, &cmd) handler sa supercall.c para sa KernelSU Next v3.5+ UI
-          echo "c3BfYyA9ICJLZXJuZWxTVS1OZXh0L2tlcm5lbC9zdXBlcmNhbGwvc3VwZXJjYWxsLmMiCnMgPSBvcGVuKHNwX2MsICJyIiwgZW5jb2Rpbmc9InV0Zi04IikucmVhZCgpCmlmICIweEZBRkFGQUZBIiBub3QgaW4gczoKICAgIGhlYWRlciA9ICIjaWZkZWYgQ09ORklHX0tTVV9TVVNGU1xuI2luY2x1ZGUgPGxpbnV4L3N1c2ZzLmg+XG4jaW5jbHVkZSA8bGludXgvc3VzZnNfZGVmLmg+XG5zdHJ1Y3QgYm9hemp0ZWtfc3VzZnNfdmVyIHsgY2hhciBidWZbMTZdOyBpbnQgZXJyOyB9O1xuc3RydWN0IGJvYXpqdGVrX3N1c2ZzX2ZlYXQgeyBjaGFyIGJ1Zls4MTkyXTsgaW50IGVycjsgfTtcbiNlbmRpZlxuIgogICAgaGFuZGxlciA9ICIjaWZkZWYgQ09ORklHX0tTVV9TVVNGU1xuXHRpZiAobWFnaWMyID09IChpbnQpMHhGQUZBRkFGQSkge1xuXHRcdGlmIChjdXJyZW50X3VpZCgpLnZhbCAhPSAwKSByZXR1cm4gMDtcblx0XHRpZiAoY21kID09IENNR19TVVNGU19TSE9XX1ZFUlNJT04pIHtcblx0XHRcdHN0cnVjdCBib2F6anRla19zdXNmc192ZXIgdj17ezB9LDB9O1xuXHRcdFx0c3RybGNweSh2LmJ1ZixTVVNGU19WRVJTSU9OLHNpemVvZih2LmJ1ZikpO1xuXHRcdFx0aWYoIWNvcHlfdG9fdXNlcih0eF9hcmcsJnYsc2l6ZW9mKHYpKSlyZXR1cm4gMDtcblx0XHR9XG5cdFx0aWYgKGNtZCA9PSBDTURfU1VTRlNfU0hPV19WQVJJQU5UKSB7XG5cdFx0XHRzdHJ1Y3QgYm9hemp0ZWtfc3VzZnNfdmVyIHY9e3swfSwwfTtcblx0XHRcdHN0cmxjcHkodididWYsU1VTRlNfVkFSSUFOVCxzaXplb2Yodi5idWYpKTtcblx0XHRcdGlmKCFjb3B5X3RvX3VzZXIodHhfYXJnLCZ2LHNpemVvZih2KSkpcmV0dXJuIDA7XG5cdFx0fVxuXHRcdGlmIChjbWQgPT0gQ01EX1NVU0ZTX1NIT1dfRU5BQkxFRF9GRUFUVVJFUykge1xuXHRcdFx0c3RydWN0IGJvYXpqdGVrX3N1c2ZzX2ZlYXQgZjtcbWVtc2V0KCZmLDAsc2l6ZW9mKGYpKTtcblx0XHRcdHN0cmxjcHkoZi5idWYsIkNPTkZJR19LU1VfU1VTRlNfU1VTX1BBVEhcbiIsODA5Nik7XG5cdFx0XHRpZighY29weV90b191c2VyKHR4X2FyZywmZixzaXplb2YoZikpKXJldHVybiAwO1xuXHRcdH1cblx0XHRyZXR1cm4gMDtcblx0fVxuI2VuZGlmXG4iLmZvcm1hdCh0eF9hcmc9Iih2b2lkIF9fdXNlciAqKSphcmciKQogICAgcyA9IGhlYWRlciArIHMucmVwbGFjZSgiLy8gQ2hlY2sgaWYgdGhpcyBpcyBhIHJlcXVlc3QgdG8gaW5zdGFsbCBLSU5EX0ZEIiwgIi8vIENoZWNrIGlmIHRoaXMgaXMgYSByZXF1ZXN0IHRvIGluc3RhbGwgS1NVIGZkIikKICAgIHMgPSBzLnJlcGxhY2UoIi8vIENoZWNrIGlmIHRoaXMgaXMgYSByZXF1ZXN0IHRvIGluc3RhbGwgS1NVIGZkIiwgaGFuZGxlciArICJcbiAgICAvLyBDaGVjayBpZiB0aGlzIGlzIGEgcmVxdWVzdCB0byBpbnN0YWxsIEtTVSBmZCIsIDEpCiAgICBvcGVuKHNwX2MsICJ3IiwgZW5jb2Rpbmc9InV0Zi04Iikud3JpdGUocykKICAgIHByaW50KCJQYXRjaGVkIHN1cGVyY2FsbC5jIGZvciBuYXRpdmUgU1VTRlMgU1lTX3JlYm9vdCBzdXBwb3J0ISIpCg==" | base64 -d | python3
+          sys_p = "kernel/sys.c"
+          s = open(sys_p, "r", encoding="utf-8").read()
+          if "ksu_handle_prctl_susfs" not in s:
+              decl = "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_prctl_susfs(int option, unsigned long arg2, unsigned long arg3, unsigned long arg4, unsigned long arg5);\n#endif\n"
+              s = re.sub(
+                  r"(SYSCALL_DEFINE5\(prctl,\s*int,\s*option,\s*unsigned long,\s*arg2,\s*unsigned long,\s*arg3,\s*unsigned long,\s*arg4,\s*unsigned long,\s*arg5\)\s*\{)",
+                  decl + r"\1\n#ifdef CONFIG_KSU_SUSFS\n\tif (option == 0xdeadbeef && ksu_handle_prctl_susfs(option, arg2, arg3, arg4, arg5) == 0)\n\t\treturn 0;\n#endif",
+                  s,
+                  count=1
+              )
+              open(sys_p, "w", encoding="utf-8").write(s)
+              print("Hooked ksu_handle_prctl_susfs in kernel/sys.c!")
+          PY
 
           # 7. Configure defconfig (BoazJtek Core Build + KSU-Next + SuSFS)
           sed -i 's/CONFIG_LOCALVERSION="-Checkmate-mk2"/CONFIG_LOCALVERSION="-BoazJtek-Core-Build"/' arch/arm64/configs/vendor/fog-perf_defconfig
