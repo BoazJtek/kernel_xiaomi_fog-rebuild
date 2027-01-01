@@ -94,20 +94,20 @@ jobs:
 
           patch_txt = open("susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch", "r", encoding="utf-8").read()
 
-          # Exact match para sa selinux.c lang (\b word boundary)
+          # Exact match para sa selinux.c lang
           sel_path = "KernelSU-Next/kernel/selinux/selinux.c"
           sel = open(sel_path, "r", encoding="utf-8").read()
-          m = re.search(r"diff --git a/kernel/selinux/selinux\.c\b.*?(?=diff --git|\Z)", patch_txt, re.S)
+          m = re.search(r"b/kernel/selinux/selinux\.c\n.*?(?=diff --git|\Z)", patch_txt, re.S)
           if m:
               added = [line[1:] for line in m.group(0).splitlines() if line.startswith("+") and not line.startswith("+++")]
               if added:
                   sel += "\n#ifdef CONFIG_KSU_SUSFS\n" + "\n".join(added) + "\n#endif\n"
                   open(sel_path, "w", encoding="utf-8").write(sel)
 
-          # Exact match para sa selinux.h lang (\b word boundary)
+          # Exact match para sa selinux.h lang
           selh_path = "KernelSU-Next/kernel/selinux/selinux.h"
           selh = open(selh_path, "r", encoding="utf-8").read()
-          mh = re.search(r"diff --git a/kernel/selinux/selinux\.h\b.*?(?=diff --git|\Z)", patch_txt, re.S)
+          mh = re.search(r"b/kernel/selinux/selinux\.h\n.*?(?=diff --git|\Z)", patch_txt, re.S)
           if mh:
               added_h = [line[1:] for line in mh.group(0).splitlines() if line.startswith("+") and not line.startswith("+++")]
               if added_h:
