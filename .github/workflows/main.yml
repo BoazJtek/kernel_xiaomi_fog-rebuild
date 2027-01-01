@@ -1,4 +1,4 @@
-name: Build BoazJtek Core Build KSU-Next + SuSFS (fog)
+name: Build BoazJtek Core Build KSU-Next + SuSFS CUTE GKI (fog)
 
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ jobs:
           REPO_GL="azure-clang"
           git clone --depth=1 -b main "https://${HOST_GL}/${USER_GL}/${REPO_GL}.git" clang-llvm
 
-      - name: Integrate Latest KernelSU-Next (Legacy) + SuSFS 4.19
+      - name: Integrate KernelSU-Next (Legacy) + Full SuSFS (CUTE GKI)
         run: |
           SUB_RAW="raw"
           DOM_GH="githubusercontent.com"
@@ -40,7 +40,10 @@ jobs:
           cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
           patch -p1 --fuzz=3 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
 
-          # 3. I-append nang malinis ang SuSFS Kconfig, SELinux helpers, at umount bridges sa KernelSU-Next
+          # 3. I-set ang SUSFS_VARIANT sa "CUTE GKI" sa include/linux/susfs.h
+          sed -i 's/#define SUSFS_VARIANT.*/#define SUSFS_VARIANT "CUTE GKI"/' include/linux/susfs.h
+
+          # 4. I-append ang SuSFS Kconfig at SELinux helpers
           cat << 'KCFG' >> KernelSU-Next/kernel/Kconfig
 
           menu "KernelSU - SUSFS"
@@ -152,7 +155,119 @@ jobs:
           #endif
           SELC
 
-          # 4. Configure defconfig (BoazJtek Core Build + KSU-Next + SuSFS)
+          # 5. Idagdag ang susfs_init() sa KernelSU-Next/kernel/core/init.c
+          python3 - << 'PY'
+          init_p = "KernelSU-Next/kernel/core/init.c"
+          s = open(init_p, "r", encoding="utf-8").read()
+          if "susfs_init" not in s:
+              s = "#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs.h>\n#endif\n" + s
+              s = s.replace("ksu_supercalls_init();", "ksu_supercalls_init();\n#ifdef CONFIG_KSU_SUSFS\n\tsusfs_init();\n#endif", 1)
+              open(init_p, "w", encoding="utf-8").write(s)
+          PY
+
+          # 6. Idagdag ang prctl(0xdeadbeef, CMD_SUSFS_*, ...) handler sa supercall.c at i-hook sa kernel/sys.c
+          cat << 'PRCTL_H' >> KernelSU-Next/kernel/supercall/supercall.c
+
+          #ifdef CONFIG_KSU_SUSFS
+          #include <linux/susfs.h>
+          #include <linux/susfs_def.h>
+          int ksu_handle_prctl_susfs(int option, unsigned long arg2, unsigned long arg3, unsigned long arg4, unsigned long arg5) {
+          	if (option != 0xdeadbeef) return -ENOSYS;
+          	if (current_uid().val != 0) return -ENOSYS;
+          #ifdef CONFIG_KSU_SUSFS_SUS_PATH
+          	if (arg2 == CMD_SUSFS_ADD_SUS_PATH) {
+          		int error = susfs_add_sus_path((struct st_susfs_sus_path __user*)arg3);
+          		if (copy_to_user((void __user*)arg5, &error, sizeof(error))) pr_err("susfs: copy_to_user failed\n");
+          		return 0;
+          	}
+          #endif
+          #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+          	if (arg2 == CMD_SUSFS_ADD_SUS_MOUNT) {
+          		int error = susfs_add_sus_mount((struct st_susfs_sus_mount __user*)arg3);
+          		if (copy_to_user((void __user*)arg5, &error, sizeof(error))) pr_err("susfs: copy_to_user failed\n");
+          		return 0;
+          	}
+          #endif
+          #ifdef CONFIG_KSU_SUSFS_TRY_UMOUNT
+          	if (arg2 == CMD_SUSFS_ADD_TRY_UMOUNT) {
+          		int error = susfs_add_try_umount((struct st_susfs_try_umount __user*)arg3);
+          		if (copy_to_user((void __user*)arg5, &error, sizeof(error))) pr_err("susfs: copy_to_user failed\n");
+          		return 0;
+          	}
+          #endif
+          #ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
+          	if (arg2 == CMD_SUSFS_SET_UNAME) {
+          		int error = susfs_set_uname((struct st_susfs_uname __user*)arg3);
+          		if (copy_to_user((void __user*)arg5, &error, sizeof(error))) pr_err("susfs: copy_to_user failed\n");
+          		return 0;
+          	}
+          #endif
+          #ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
+          	if (arg2 == CMD_SUSFS_ENABLE_LOG) {
+          		int error = 0;
+          		susfs_set_log(arg3);
+          		if (copy_to_user((void __user*)arg5, &error, sizeof(error))) pr_err("susfs: copy_to_user failed\n");
+          		return 0;
+          	}
+          #endif
+          #ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
+          	if (arg2 == CMD_SUSFS_SET_CMDLINE_OR_BOOTCONFIG) {
+          		int error = susfs_set_cmdline_or_bootconfig((char __user*)arg3);
+          		if (copy_to_user((void __user*)arg5, &error, sizeof(error))) pr_err("susfs: copy_to_user failed\n");
+          		return 0;
+          	}
+          #endif
+          #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+          	if (arg2 == CMD_SUSFS_ADD_OPEN_REDIRECT) {
+          		int error = susfs_add_open_redirect((struct st_susfs_open_redirect __user*)arg3);
+          		if (copy_to_user((void __user*)arg5, &error, sizeof(error))) pr_err("susfs: copy_to_user failed\n");
+          		return 0;
+          	}
+          #endif
+          	if (arg2 == CMD_SUSFS_SHOW_VERSION) {
+          		int error = 0;
+          		int len = strlen(SUSFS_VERSION);
+          		error = copy_to_user((void __user*)arg3, (void*)SUSFS_VERSION, len + 1);
+          		if (copy_to_user((void __user*)arg5, &error, sizeof(error))) pr_err("susfs: copy_to_user failed\n");
+          		return 0;
+          	}
+          	if (arg2 == CMD_SUSFS_SHOW_ENABLED_FEATURES) {
+          		int error = 0;
+          		u64 enabled_features = (1 << 0) | (1 << 1) | (1 << 6) | (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12);
+          		error = copy_to_user((void __user*)arg3, (void*)&enabled_features, sizeof(enabled_features));
+          		if (copy_to_user((void __user*)arg5, &error, sizeof(error))) pr_err("susfs: copy_to_user failed\n");
+          		return 0;
+          	}
+          	if (arg2 == CMD_SUSFS_SHOW_VARIANT) {
+          		int error = 0;
+          		int len = strlen(SUSFS_VARIANT);
+          		error = copy_to_user((void __user*)arg3, (void*)SUSFS_VARIANT, len + 1);
+          		if (copy_to_user((void __user*)arg5, &error, sizeof(error))) pr_err("susfs: copy_to_user failed\n");
+          		return 0;
+          	}
+          	return -ENOSYS;
+          }
+          EXPORT_SYMBOL(ksu_handle_prctl_susfs);
+          #endif
+          PRCTL_H
+
+          python3 - << 'PY'
+          import re
+          sys_p = "kernel/sys.c"
+          s = open(sys_p, "r", encoding="utf-8").read()
+          if "ksu_handle_prctl_susfs" not in s:
+              decl = "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_prctl_susfs(int option, unsigned long arg2, unsigned long arg3, unsigned long arg4, unsigned long arg5);\n#endif\n"
+              s = re.sub(
+                  r"(SYSCALL_DEFINE5\(prctl,\s*int,\s*option,\s*unsigned long,\s*arg2,\s*unsigned long,\s*arg3,\s*unsigned long,\s*arg4,\s*unsigned long,\s*arg5\)\s*\{)",
+                  decl + r"\1\n#ifdef CONFIG_KSU_SUSFS\n\tif (option == 0xdeadbeef && ksu_handle_prctl_susfs(option, arg2, arg3, arg4, arg5) == 0)\n\t\treturn 0;\n#endif",
+                  s,
+                  count=1
+              )
+              open(sys_p, "w", encoding="utf-8").write(s)
+              print("Hooked ksu_handle_prctl_susfs in kernel/sys.c!")
+          PY
+
+          # 7. Configure defconfig (BoazJtek Core Build + KSU-Next + SuSFS)
           sed -i 's/CONFIG_LOCALVERSION="-Checkmate-mk2"/CONFIG_LOCALVERSION="-BoazJtek-Core-Build"/' arch/arm64/configs/vendor/fog-perf_defconfig
           cat << 'EOF' >> arch/arm64/configs/vendor/fog-perf_defconfig
           CONFIG_KPROBES=y
@@ -185,7 +300,7 @@ jobs:
           HOST_GH="github.com"
           git clone --depth=1 -b andro "https://${HOST_GH}/r0ddty/AnyKernel3-680.git" AnyKernel3
           cp out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
-          sed -i 's/kernel.string=.*/kernel.string=4.19.328-BoazJtek Core Build (KSU-Next + SuSFS)/' AnyKernel3/anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=4.19.328-BoazJtek Core Build (KSU-Next + SuSFS CUTE GKI)/' AnyKernel3/anykernel.sh
           cat << 'EOF' > AnyKernel3/banner
           ╔═══════════════════════════════════════════╗
           ║   ____                   _ _       _      ║
@@ -195,7 +310,7 @@ jobs:
           ║  |____/ \___/ \__,_/___|_|\__\___|_|\_\   ║
           ║                                           ║
           ║   BOAZJTEK CORE BUILD | REDMI 10C (FOG)   ║
-          ║      KSU-Next (Legacy) + SuSFS 4.19       ║
+          ║    KSU-Next + SuSFS 4.19 (CUTE GKI)       ║
           ╚═══════════════════════════════════════════╝
           EOF
           cd AnyKernel3
