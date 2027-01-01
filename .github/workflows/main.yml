@@ -5,7 +5,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout Kernel Source
         uses: actions/checkout@v4
@@ -15,8 +15,9 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bc cpio bison flex libssl-dev python-is-python3 zip zstd libarchive-tools gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi patch
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends bc cpio bison flex libssl-dev python-is-python3 zip zstd libarchive-tools gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi patch
 
       - name: Clone Azure Clang
         run: |
@@ -158,7 +159,7 @@ jobs:
           # 5. Idagdag ang susfs_init() sa KernelSU-Next/kernel/core/init.c
           echo "aW5pdF9wID0gIktlcm5lbFNVLU5leHQva2VybmVsL2NvcmUvaW5pdC5jIgpzID0gb3Blbihpbml0X3AsICJyIiwgZW5jb2Rpbmc9InV0Zi04IikucmVhZCgpCmlmICJzdXNmc19pbml0IiBub3QgaW4gczoKICAgIHMgPSAiI2lmZGVmIENPTkZJR19LU1VfU1VTRlNcbiNpbmNsdWRlIDxsaW51eC9zdXNmcy5oPlxuI2VuZGlmXG4iICsgcwogICAgcyA9IHMucmVwbGFjZSgia3N1X3N1cGVyY2FsbHNfaW5pdCgpOyIsICJrc3Vfc3VwZXJjYWxsc19pbml0KCk7XG4jaWZkZWYgQ09ORklHX0tTVV9TVVNGU1xuXHRzdXNmc19pbml0KCk7XG4jZW5kaWYiLCAxKQogICAgb3Blbihpbml0X3AsICJ3IiwgZW5jb2Rpbmc9InV0Zi04Iikud3JpdGUocykK" | base64 -d | python3
 
-          # 6. Idagdag ang prctl(0xdeadbeef, CMD_SUSFS_*, ...) handler sa supercall.c at i-hook sa kernel/sys.c
+          # 6. Idagdag ang prctl(0xdeadbeef) handler sa supercall.c at i-hook sa kernel/sys.c
           cat << 'PRCTL_H' >> KernelSU-Next/kernel/supercall/supercall.c
 
           #ifdef CONFIG_KSU_SUSFS
@@ -246,6 +247,9 @@ jobs:
 
           echo "aW1wb3J0IHJlCnN5c19wID0gImtlcm5lbC9zeXMuYyIKcyA9IG9wZW4oc3lzX3AsICJyIiwgZW5jb2Rpbmc9InV0Zi04IikucmVhZCgpCmlmICJrc3VfaGFuZGxlX3ByY3RsX3N1c2ZzIiBub3QgaW4gczoKICAgIGRlY2wgPSAiI2lmZGVmIENPTkZJR19LU1VfU1VTRlNcbmV4dGVybiBpbnQga3N1X2hhbmRsZV9wcmN0bF9zdXNmcyhpbnQgb3B0aW9uLCB1bnNpZ25lZCBsb25nIGFyZzIsIHVuc2lnbmVkIGxvbmcgYXJnMywgdW5zaWduZWQgbG9uZyBhcmc0LCB1bnNpZ25lZCBsb25nIGFyZzUpO1xuI2VuZGlmXG4iCiAgICBzID0gcmUuc3ViKHInKFNZU0NBTExfREVGSU5FNVwocHJjdGwsXHMqaW50LFxzKm9wdGlvbixccyp1bnNpZ25lZCBsb25nLFxzKmFyZzIsXHMqdW5zaWduZWQgbG9uZyxccyphcmczLFxzKnVuc2lnbmVkIGxvbmcsXHMqYXJnNCxccyp1bnNpZ25lZCBsb25nLFxzKmFyZzVcKVxzKlx7KScsIGRlY2wgKyByJ1wxXG4jaWZkZWYgQ09ORklHX0tTVV9TVVNGU1xuXHRpZiAob3B0aW9uID09IDB4ZGVhZGJlZWYgJiYga3N1X2hhbmRsZV9wcmN0bF9zdXNmcyhvcHRpb24sIGFyZzIsIGFyZzMsIGFyZzQsIGFyZzUpID09IDApXG5cdFx0cmV0dXJuIDA7XG4jZW5kaWYnLCBzLCBjb3VudD0xKQogICAgb3BlbihzeXNfcCwgInciLCBlbmNvZGluZz0idXRmLTgiKS53cml0ZShzKQogICAgcHJpbnQoIkhvb2tlZCBrc3VfaGFuZGxlX3ByY3RsX3N1c2ZzIGluIGtlcm5lbC9zeXMuYyEiKQo=" | base64 -d | python3
 
+          # 6b. Native SYS_reboot(0xDEADBEEF, 0xFAFAFAFA, 0x555e1..0x555e3, &cmd) handler sa supercall.c para sa KernelSU Next v3.5+ UI
+          echo "c3BfYyA9ICJLZXJuZWxTVS1OZXh0L2tlcm5lbC9zdXBlcmNhbGwvc3VwZXJjYWxsLmMiCnMgPSBvcGVuKHNwX2MsICJyIiwgZW5jb2Rpbmc9InV0Zi04IikucmVhZCgpCmlmICIweEZBRkFGQUZBIiBub3QgaW4gczoKICAgIGhlYWRlciA9ICIjaWZkZWYgQ09ORklHX0tTVV9TVVNGU1xuI2luY2x1ZGUgPGxpbnV4L3N1c2ZzLmg+XG4jaW5jbHVkZSA8bGludXgvc3VzZnNfZGVmLmg+XG5zdHJ1Y3QgYm9hemp0ZWtfc3VzZnNfdmVyIHsgY2hhciBidWZbMTZdOyBpbnQgZXJyOyB9O1xuc3RydWN0IGJvYXpqdGVrX3N1c2ZzX2ZlYXQgeyBjaGFyIGJ1Zls4MTkyXTsgaW50IGVycjsgfTtcbiNlbmRpZlxuIgogICAgaGFuZGxlciA9ICIjaWZkZWYgQ09ORklHX0tTVV9TVVNGU1xuXHRpZiAobWFnaWMyID09IChpbnQpMHhGQUZBRkFGQSkge1xuXHRcdGlmIChjdXJyZW50X3VpZCgpLnZhbCAhPSAwKSByZXR1cm4gMDtcblx0XHRpZiAoY21kID09IENNR19TVVNGU19TSE9XX1ZFUlNJT04pIHtcblx0XHRcdHN0cnVjdCBib2F6anRla19zdXNmc192ZXIgdj17ezB9LDB9O1xuXHRcdFx0c3RybGNweSh2LmJ1ZixTVVNGU19WRVJTSU9OLHNpemVvZih2LmJ1ZikpO1xuXHRcdFx0aWYoIWNvcHlfdG9fdXNlcih0eF9hcmcsJnYsc2l6ZW9mKHYpKSlyZXR1cm4gMDtcblx0XHR9XG5cdFx0aWYgKGNtZCA9PSBDTURfU1VTRlNfU0hPV19WQVJJQU5UKSB7XG5cdFx0XHRzdHJ1Y3QgYm9hemp0ZWtfc3VzZnNfdmVyIHY9e3swfSwwfTtcblx0XHRcdHN0cmxjcHkodididWYsU1VTRlNfVkFSSUFOVCxzaXplb2Yodi5idWYpKTtcblx0XHRcdGlmKCFjb3B5X3RvX3VzZXIodHhfYXJnLCZ2LHNpemVvZih2KSkpcmV0dXJuIDA7XG5cdFx0fVxuXHRcdGlmIChjbWQgPT0gQ01EX1NVU0ZTX1NIT1dfRU5BQkxFRF9GRUFUVVJFUykge1xuXHRcdFx0c3RydWN0IGJvYXpqdGVrX3N1c2ZzX2ZlYXQgZjtcbWVtc2V0KCZmLDAsc2l6ZW9mKGYpKTtcblx0XHRcdHN0cmxjcHkoZi5idWYsIkNPTkZJR19LU1VfU1VTRlNfU1VTX1BBVEhcbiIsODA5Nik7XG5cdFx0XHRpZighY29weV90b191c2VyKHR4X2FyZywmZixzaXplb2YoZikpKXJldHVybiAwO1xuXHRcdH1cblx0XHRyZXR1cm4gMDtcblx0fVxuI2VuZGlmXG4iLmZvcm1hdCh0eF9hcmc9Iih2b2lkIF9fdXNlciAqKSphcmciKQogICAgcyA9IGhlYWRlciArIHMucmVwbGFjZSgiLy8gQ2hlY2sgaWYgdGhpcyBpcyBhIHJlcXVlc3QgdG8gaW5zdGFsbCBLSU5EX0ZEIiwgIi8vIENoZWNrIGlmIHRoaXMgaXMgYSByZXF1ZXN0IHRvIGluc3RhbGwgS1NVIGZkIikKICAgIHMgPSBzLnJlcGxhY2UoIi8vIENoZWNrIGlmIHRoaXMgaXMgYSByZXF1ZXN0IHRvIGluc3RhbGwgS1NVIGZkIiwgaGFuZGxlciArICJcbiAgICAvLyBDaGVjayBpZiB0aGlzIGlzIGEgcmVxdWVzdCB0byBpbnN0YWxsIEtTVSBmZCIsIDEpCiAgICBvcGVuKHNwX2MsICJ3IiwgZW5jb2Rpbmc9InV0Zi04Iikud3JpdGUocykKICAgIHByaW50KCJQYXRjaGVkIHN1cGVyY2FsbC5jIGZvciBuYXRpdmUgU1VTRlMgU1lTX3JlYm9vdCBzdXBwb3J0ISIpCg==" | base64 -d | python3
+
           # 7. Configure defconfig (BoazJtek Core Build + KSU-Next + SuSFS)
           sed -i 's/CONFIG_LOCALVERSION="-Checkmate-mk2"/CONFIG_LOCALVERSION="-BoazJtek-Core-Build"/' arch/arm64/configs/vendor/fog-perf_defconfig
           cat << 'EOF' >> arch/arm64/configs/vendor/fog-perf_defconfig
@@ -280,7 +284,6 @@ jobs:
           git clone --depth=1 -b andro "https://${HOST_GH}/r0ddty/AnyKernel3-680.git" AnyKernel3
           cp out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
           sed -i 's/kernel.string=.*/kernel.string=4.19.328-BoazJtek Core Build (KSU-Next + SuSFS CUTE GKI)/' AnyKernel3/anykernel.sh
-          echo "aW1wb3J0IHRleHR3cmFwCmFrX3BhdGggPSAiQW55S2VybmVsMy9hbnlrZXJuZWwuc2giCmNvbnRlbnQgPSBvcGVuKGFrX3BhdGgsICJyIiwgZW5jb2Rpbmc9InV0Zi04IiwgZXJyb3JzPSJpZ25vcmUiKS5yZWFkKCkucmVwbGFjZSgiXHJcbiIsICJcbiIpCmhvb2sgPSB0ZXh0d2xhcC5kZWRlbnQoIiIiCiMgQm9hekp0ZWs6IFJhbWRpc2sgaW5pdCBzZXJ2aWNlIGZvciBTVVNGUyB2MS41LjUgVUkgZGlzcGxheSAod29ya3MgZXZlbiBpZiAvZGF0YSBpcyBlbmNyeXB0ZWQgaW4gcmVjb3ZlcnkpCnVpX3ByaW50ICIgIjsgdWlfcHJpbnQgIkluamVjdGluZyBTVVNGUyB2MS41LjUgVUkgZGlzcGxheSBzZXJ2aWNlIGludG8gcmFtZGlzay4uLiI7Cm1rZGlyIC1wICRyYW1kaXNrL3N5c3RlbS9ldGMvaW5pdCAkcmFtZGlzay9zeXN0ZW0vYmluCmNhdCA8PCAnU0VPRicgPiAkcmFtZGlzay9zeXN0ZW0vYmluL2JvYXpqdGVrX3N1c2ZzX3VpLnNoCiMhL3N5c3RlbS9iaW4vc2gKV1JBUFBFUj0iL2RhdGEvYWRiL2tzdWRfc3VzZnNfd3JhcHBlci5zaCIKaWYgWyAtZCAvZGF0YS9hZGIgXTsgdGhlbgogIGNhdCA8PCAnV0VPRicgPiAiJFdSQVBQRVIiCiMhL3N5c3RlbS9iaW4vc2gKaWYgWyAiJDEiID0gInN1c2ZzIiBdOyB0aGVuCiAgY2FzZSAiJDIiIGluCiAgICBzdXBwb3J0KSBrc3Vfc3VzZnMgc2hvdyB2ZXJzaW9uID4vZGV2L251bGwgMj4mMSAmJiBlY2hvICJTdXBwb3J0ZWQiICYmIGV4aXQgMCA7OwogICAgdmVyc2lvbikga3N1X3N1c2ZzIHNob3cgdmVyc2lvbiAyPi9kZXYvbnVsbCAmJiBleGl0IDAgOzsKICAgIHZhcmlhbnQpIGtzdV9zdXNmcyBzaG93IHZhcmlhbnQgMj4vZGV2L251bGwgJiYgZXhpdCAwIDs7CiAgICBmZWF0dXJlcykga3N1X3N1c2ZzIHNob3cgZW5hYmxlZF9mZWF0dXJlcyAyPi9kZXYvbnVsbCAmJiBleGl0IDAgOzsKICBlc2FjCmZpCmV4ZWMgL2RhdGEvYWRiL2tzdS9iaW4va3N1ZCAiJEAiCldFT0YKICBjaG1vZCAwNzU1ICIkV1JBUFBFUiIKICBjaGNvbiB1Om9iamVjdF9yOnN5c3RlbV9maWxlOnMwICIkV1JBUFBFUiIgMj4vZGV2L251bGwKICBMSUJLSVMUD0kKGZpbmQgL2RhdGEvYXBwIC1wYXRoICIqY29tLnJpZnN4ZC5rc3VuZXh0KiIgLW5hbWUgImxpYmtzdWQuc28iIDI+L2Rldi9udWxsIHwgaGVhZCAtbiAxKQogIGlmIFsgLW4gIiRMSUJLSVMURCIgXTsgdGhlbgogICAgdW1vdW50ICIkTElCS1NVRCIgMj4vZGV2L251bGwKICAgIG1vdW50IC0tYmluZCAiJFdSQVBQRVIiICIkTElCS1NVRCIKICAgIGFtIGZvcmNlLXN0b3AgY29tLnJpZnN4ZC5rc3VuZXh0IDI+L2Rldi9udWxsCiAgZmkKZmkKU0VPRgpjaG1vZCAwNzU1ICRyYW1kaXNrL3N5c3RlbS9iaW4vYm9hemp0ZWtfc3VzZnNfdWkuc2gKY2F0IDw8ICdSRU9GJyA+ICRyYW1kaXNrL3N5c3RlbS9ldGMvaW5pdC9ib2F6anRla19zdXNmcy5yYwpvbiBwcm9wZXJ0eTpzeXMuYm9vdF9jb21wbGV0ZWQ9MQogICAgZXhlYyB1OnI6c3U6czAgLS0gL3N5c3RlbS9iaW4vc2ggL3N5c3RlbS9iaW4vYm9hemp0ZWtfc3VzZnNfdWkuc2gKUkVPRgpjaG1vZCAwNjQ0ICRyYW1kaXNrL3N5c3RlbS9ldGMvaW5pdC9ib2F6anRla19zdXNmcy5yYwoiIiIpCmlmICJ3cml0ZV9ib290OyIgaW4gY29udGVudDoKICAgIGNvbnRlbnQgPSBjb250ZW50LnJlcGxhY2UoIndyaXRlX2Jvb3Q7IiwgaG9vayArICJcbndyaXRlX2Jvb3Q7IiwgMSkKZWxzZToKICAgIGNvbnRlbnQgKz0gIlxuIiArIGhvb2sKb3Blbihha19wYXRoLCAidyIsIGVuY29kaW5nPSJ1dGYtOCIsIG5ld2xpbmU9IlxuIikud3JpdGUoY29udGVudCkKcHJpbnQoIkluamVjdGVkIHJhbWRpc2sgaW5pdCBob29rIGludG8gYW55a2VybmVsLnNoISIpCg==" | base64 -d | python3
           cat << 'EOF' > AnyKernel3/banner
           ╔═══════════════════════════════════════════╗
           ║   ____                   _ _       _      ║
