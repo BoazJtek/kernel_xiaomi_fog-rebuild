@@ -40,13 +40,9 @@ jobs:
           cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
           patch -p1 --fuzz=3 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
 
-          # 3. I-bridge ang SuSFS sa KernelSU-Next modular layout
-          python3 - << 'PY'
-          import re
+          # 3. I-append nang malinis ang SuSFS Kconfig at SELinux helpers sa KernelSU-Next
+          cat << 'KCFG' >> KernelSU-Next/kernel/Kconfig
 
-          kcfg_path = "KernelSU-Next/kernel/Kconfig"
-          kcfg = open(kcfg_path, "r", encoding="utf-8").read()
-          susfs_kcfg = """
           menu "KernelSU - SUSFS"
           config KSU_SUSFS
               bool "KernelSU addon - SUSFS"
@@ -89,31 +85,62 @@ jobs:
               depends on KSU_SUSFS
               default y
           endmenu
-          """
-          open(kcfg_path, "w", encoding="utf-8").write(kcfg + susfs_kcfg)
+          KCFG
 
-          patch_txt = open("susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch", "r", encoding="utf-8").read()
+          cat << 'SELH' >> KernelSU-Next/kernel/selinux/selinux.h
 
-          # Exact match para sa selinux.c lang
-          sel_path = "KernelSU-Next/kernel/selinux/selinux.c"
-          sel = open(sel_path, "r", encoding="utf-8").read()
-          m = re.search(r"b/kernel/selinux/selinux\.c\n.*?(?=diff --git|\Z)", patch_txt, re.S)
-          if m:
-              added = [line[1:] for line in m.group(0).splitlines() if line.startswith("+") and not line.startswith("+++")]
-              if added:
-                  sel += "\n#ifdef CONFIG_KSU_SUSFS\n" + "\n".join(added) + "\n#endif\n"
-                  open(sel_path, "w", encoding="utf-8").write(sel)
+          #ifdef CONFIG_KSU_SUSFS
+          bool susfs_is_sid_equal(void *sec, u32 sid2);
+          u32 susfs_get_sid_from_name(const char *secctx_name);
+          u32 susfs_get_current_sid(void);
+          bool susfs_is_current_zygote_domain(void);
+          bool susfs_is_current_ksu_domain(void);
+          bool susfs_is_current_init_domain(void);
+          #endif
+          SELH
 
-          # Exact match para sa selinux.h lang
-          selh_path = "KernelSU-Next/kernel/selinux/selinux.h"
-          selh = open(selh_path, "r", encoding="utf-8").read()
-          mh = re.search(r"b/kernel/selinux/selinux\.h\n.*?(?=diff --git|\Z)", patch_txt, re.S)
-          if mh:
-              added_h = [line[1:] for line in mh.group(0).splitlines() if line.startswith("+") and not line.startswith("+++")]
-              if added_h:
-                  selh += "\n#ifdef CONFIG_KSU_SUSFS\n" + "\n".join(added_h) + "\n#endif\n"
-                  open(selh_path, "w", encoding="utf-8").write(selh)
-          PY
+          cat << 'SELC' >> KernelSU-Next/kernel/selinux/selinux.c
+
+          #ifdef CONFIG_KSU_SUSFS
+          #define KERNEL_INIT_DOMAIN "u:r:init:s0"
+          #define KERNEL_ZYGOTE_DOMAIN "u:r:zygote:s0"
+          #define KERNEL_SU_DOMAIN "u:r:su:s0"
+
+          bool susfs_is_sid_equal(void *sec, u32 sid2) {
+          	struct task_security_struct *tsec = (struct task_security_struct *)sec;
+          	if (!tsec) return false;
+          	return tsec->sid == sid2;
+          }
+
+          u32 susfs_get_sid_from_name(const char *secctx_name) {
+          	u32 out_sid = 0;
+          	int err;
+          	if (!secctx_name) return 0;
+          	err = security_secctx_to_secid(secctx_name, strlen(secctx_name), &out_sid);
+          	if (err) return 0;
+          	return out_sid;
+          }
+
+          u32 susfs_get_current_sid(void) {
+          	return current_sid();
+          }
+
+          bool susfs_is_current_zygote_domain(void) {
+          	u32 zygote_sid = susfs_get_sid_from_name(KERNEL_ZYGOTE_DOMAIN);
+          	return zygote_sid && current_sid() == zygote_sid;
+          }
+
+          bool susfs_is_current_ksu_domain(void) {
+          	u32 ksu_sid = susfs_get_sid_from_name(KERNEL_SU_DOMAIN);
+          	return ksu_sid && current_sid() == ksu_sid;
+          }
+
+          bool susfs_is_current_init_domain(void) {
+          	u32 init_sid = susfs_get_sid_from_name(KERNEL_INIT_DOMAIN);
+          	return init_sid && current_sid() == init_sid;
+          }
+          #endif
+          SELC
 
           # 4. Configure defconfig (BoazJtek Core Build + KSU-Next + SuSFS)
           sed -i 's/CONFIG_LOCALVERSION="-Checkmate-mk2"/CONFIG_LOCALVERSION="-BoazJtek-Core-Build"/' arch/arm64/configs/vendor/fog-perf_defconfig
@@ -137,6 +164,7 @@ jobs:
 
       - name: Compile Kernel (4.19.328-BoazJtek-Core-Build)
         run: |
+          set -o pipefail
           export KBUILD_BUILD_USER=BoazJtek
           export KBUILD_BUILD_HOST=Core-Build
           make -j$(nproc --all) O=out ARCH=arm64 CC=$(pwd)/clang-llvm/bin/clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- LLVM_IAS=1 vendor/fog-perf_defconfig
