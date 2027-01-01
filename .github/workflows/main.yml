@@ -25,24 +25,33 @@ jobs:
           REPO_GL="azure-clang"
           git clone --depth=1 -b main "https://${HOST_GL}/${USER_GL}/${REPO_GL}.git" clang-llvm
 
-      - name: Integrate KernelSU-Next (Legacy) + SuSFS 4.19
+      - name: Integrate KernelSU-Next + SuSFS 4.19
         run: |
           SUB_RAW="raw"
           DOM_GH="githubusercontent.com"
+          HOST_GH="github.com"
           HOST_GL="gitlab.com"
+
+          # Setup KernelSU-Next base at palitan ng built-in SuSFS branch
           curl -LSs "https://${SUB_RAW}.${DOM_GH}/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" | bash -s legacy
+          rm -rf KernelSU-Next
+          git clone --depth=1 -b legacy-susfs "https://${HOST_GH}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next || git clone --depth=1 -b dev-susfs "https://${HOST_GH}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next
 
-          # Clone susfs4ksu kernel-4.19 branch
+          # 4.19 compatibility shim kung hanapin ang linux/pgtable.h
+          if [ ! -f include/linux/pgtable.h ]; then
+            cat << 'SHIM' > include/linux/pgtable.h
+          #ifndef _LINUX_PGTABLE_SHIM_H
+          #define _LINUX_PGTABLE_SHIM_H
+          #include <asm/pgtable.h>
+          #endif
+          SHIM
+          fi
+
+          # Clone susfs4ksu kernel-4.19 branch at i-apply sa kernel source
           git clone --depth=1 -b kernel-4.19 "https://${HOST_GL}/simonpunk/susfs4ksu.git" susfs4ksu
-
-          # Copy SuSFS kernel files at i-apply ang 4.19 patches
           cp -r susfs4ksu/kernel_patches/fs/* fs/
           cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
           patch -p1 --fuzz=3 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
-
-          # I-enable ang SuSFS sa KernelSU-Next
-          cp -r susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch KernelSU-Next/
-          (cd KernelSU-Next && patch -p1 --fuzz=3 < 10_enable_susfs_for_ksu.patch || true)
 
           # Configure defconfig (BoazJtek Core Build + KSU + SuSFS)
           sed -i 's/CONFIG_LOCALVERSION="-Checkmate-mk2"/CONFIG_LOCALVERSION="-BoazJtek-Core-Build"/' arch/arm64/configs/vendor/fog-perf_defconfig
