@@ -25,11 +25,11 @@ jobs:
           REPO_GL="azure-clang"
           git clone --depth=1 -b main "https://${HOST_GL}/${USER_GL}/${REPO_GL}.git" clang-llvm
 
-      - name: Integrate KernelSU-Next v3.5.0
+      - name: Integrate KernelSU-Next (4.19 Legacy Support)
         run: |
           SUB_RAW="raw"
           DOM_GH="githubusercontent.com"
-          curl -LSs "https://${SUB_RAW}.${DOM_GH}/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s next
+          curl -LSs "https://${SUB_RAW}.${DOM_GH}/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" | bash -s legacy
           sed -i 's/CONFIG_LOCALVERSION="-Checkmate-mk2"/CONFIG_LOCALVERSION="-BoazJtek-Core-Build"/' arch/arm64/configs/vendor/fog-perf_defconfig
           cat << 'EOF' >> arch/arm64/configs/vendor/fog-perf_defconfig
           CONFIG_KPROBES=y
@@ -44,14 +44,14 @@ jobs:
           export KBUILD_BUILD_USER=BoazJtek
           export KBUILD_BUILD_HOST=Core-Build
           make -j$(nproc --all) O=out ARCH=arm64 CC=$(pwd)/clang-llvm/bin/clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- LLVM_IAS=1 vendor/fog-perf_defconfig
-          make -j$(nproc --all) O=out ARCH=arm64 CC=$(pwd)/clang-llvm/bin/clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- LLVM_IAS=1
+          make -j$(nproc --all) O=out ARCH=arm64 CC=$(pwd)/clang-llvm/bin/clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- LLVM_IAS=1 2>&1 | tee build.log || { grep -n -C 3 "error:" build.log | tail -n 30; exit 1; }
 
       - name: Package BoazJtek Flashable ZIP
         run: |
           HOST_GH="github.com"
           git clone --depth=1 -b andro "https://${HOST_GH}/r0ddty/AnyKernel3-680.git" AnyKernel3
           cp out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
-          sed -i 's/kernel.string=.*/kernel.string=4.19.325-BoazJtek Core Build (KSU-Next v3.5.0)/' AnyKernel3/anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=4.19.325-BoazJtek Core Build (KSU-Next)/' AnyKernel3/anykernel.sh
           cat << 'EOF' > AnyKernel3/banner
           ╔═══════════════════════════════════════════╗
           ║   ____                   _ _       _      ║
