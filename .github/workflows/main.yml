@@ -1,4 +1,4 @@
-name: Build BoazJtek Core Build (fog)
+name: Build BoazJtek Core Build + SuSFS (fog)
 
 on:
   workflow_dispatch:
@@ -16,7 +16,7 @@ jobs:
       - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc cpio bison flex libssl-dev python-is-python3 zip zstd libarchive-tools gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+          sudo apt-get install -y bc cpio bison flex libssl-dev python-is-python3 zip zstd libarchive-tools gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi patch
 
       - name: Clone Azure Clang
         run: |
@@ -25,11 +25,26 @@ jobs:
           REPO_GL="azure-clang"
           git clone --depth=1 -b main "https://${HOST_GL}/${USER_GL}/${REPO_GL}.git" clang-llvm
 
-      - name: Integrate KernelSU-Next (4.19 Legacy Support)
+      - name: Integrate KernelSU-Next (Legacy) + SuSFS 4.19
         run: |
           SUB_RAW="raw"
           DOM_GH="githubusercontent.com"
+          HOST_GL="gitlab.com"
           curl -LSs "https://${SUB_RAW}.${DOM_GH}/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" | bash -s legacy
+
+          # Clone susfs4ksu kernel-4.19 branch
+          git clone --depth=1 -b kernel-4.19 "https://${HOST_GL}/simonpunk/susfs4ksu.git" susfs4ksu
+
+          # Copy SuSFS kernel files at i-apply ang 4.19 patches
+          cp -r susfs4ksu/kernel_patches/fs/* fs/
+          cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
+          patch -p1 --fuzz=3 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
+
+          # I-enable ang SuSFS sa KernelSU-Next
+          cp -r susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch KernelSU-Next/
+          (cd KernelSU-Next && patch -p1 --fuzz=3 < 10_enable_susfs_for_ksu.patch || true)
+
+          # Configure defconfig (BoazJtek Core Build + KSU + SuSFS)
           sed -i 's/CONFIG_LOCALVERSION="-Checkmate-mk2"/CONFIG_LOCALVERSION="-BoazJtek-Core-Build"/' arch/arm64/configs/vendor/fog-perf_defconfig
           cat << 'EOF' >> arch/arm64/configs/vendor/fog-perf_defconfig
           CONFIG_KPROBES=y
@@ -37,6 +52,16 @@ jobs:
           CONFIG_KPROBE_EVENTS=y
           CONFIG_KRETPROBES=y
           CONFIG_KSU=y
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          CONFIG_KSU_SUSFS_SUS_MAP=y
           EOF
 
       - name: Compile Kernel (4.19.325-BoazJtek-Core-Build)
@@ -51,7 +76,7 @@ jobs:
           HOST_GH="github.com"
           git clone --depth=1 -b andro "https://${HOST_GH}/r0ddty/AnyKernel3-680.git" AnyKernel3
           cp out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
-          sed -i 's/kernel.string=.*/kernel.string=4.19.325-BoazJtek Core Build (KSU-Next)/' AnyKernel3/anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=4.19.325-BoazJtek Core Build (KSU-Next + SuSFS)/' AnyKernel3/anykernel.sh
           cat << 'EOF' > AnyKernel3/banner
           ╔═══════════════════════════════════════════╗
           ║   ____                   _ _       _      ║
@@ -61,14 +86,15 @@ jobs:
           ║  |____/ \___/ \__,_/___|_|\__\___|_|\_\   ║
           ║                                           ║
           ║   BOAZJTEK CORE BUILD | REDMI 10C (FOG)   ║
+          ║         KSU-Next + SuSFS Enabled          ║
           ╚═══════════════════════════════════════════╝
           EOF
           cd AnyKernel3
           BUILDDATE=$(date +%Y%m%d)
-          zip -r9 "../BoazJtek-Core-Build-fog-${BUILDDATE}.zip" . -x ".git*" -x "README.md" -x "*.zip"
+          zip -r9 "../BoazJtek-Core-Build-SuSFS-fog-${BUILDDATE}.zip" . -x ".git*" -x "README.md" -x "*.zip"
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BoazJtek-Core-Build-fog
-          path: BoazJtek-Core-Build-fog-*.zip
+          name: BoazJtek-Core-Build-SuSFS-fog
+          path: BoazJtek-Core-Build-SuSFS-fog-*.zip
