@@ -1,0 +1,68 @@
+name: Build BoazJtek Core Build (fog)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v4
+        with:
+          ref: andromeda-mk2
+          fetch-depth: 1
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc cpio bison flex libssl-dev python-is-python3 zip zstd libarchive-tools gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+
+      - name: Clone Azure Clang
+        run: |
+          git clone --depth=1 -b main https://gitlab.com clang-llvm
+
+      - name: Integrate KernelSU-Next v3.5.0
+        run: |
+          curl -LSs "https://githubusercontent.com" | bash -s next
+          sed -i 's/CONFIG_LOCALVERSION="-Checkmate-mk2"/CONFIG_LOCALVERSION="-BoazJtek-Core-Build"/' arch/arm64/configs/vendor/fog-perf_defconfig
+          cat << 'EOF' >> arch/arm64/configs/vendor/fog-perf_defconfig
+          CONFIG_KPROBES=y
+          CONFIG_HAVE_KPROBES=y
+          CONFIG_KPROBE_EVENTS=y
+          CONFIG_KRETPROBES=y
+          CONFIG_KSU=y
+          EOF
+
+      - name: Compile Kernel (4.19.325-BoazJtek-Core-Build)
+        run: |
+          export KBUILD_BUILD_USER=BoazJtek
+          export KBUILD_BUILD_HOST=Core-Build
+          make -j$(nproc --all) O=out ARCH=arm64 CC=$(pwd)/clang-llvm/bin/clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- LLVM_IAS=1 vendor/fog-perf_defconfig
+          make -j$(nproc --all) O=out ARCH=arm64 CC=$(pwd)/clang-llvm/bin/clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- LLVM_IAS=1
+
+      - name: Package BoazJtek Flashable ZIP
+        run: |
+          git clone --depth=1 https://github.com -b andro AnyKernel3
+          cp out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
+          sed -i 's/kernel.string=.*/kernel.string=4.19.325-BoazJtek Core Build (KSU-Next v3.5.0)/' AnyKernel3/anykernel.sh
+          cat << 'EOF' > AnyKernel3/banner
+          ╔═══════════════════════════════════════════╗
+          ║   ____                   _ _       _      ║
+          ║  | __ )  ___   __ _ ____| | |_ ___| | __  ║
+          ║  |  _ \ / _ \ / _\` |_  / | __/ _ \ |/ /  ║
+          ║  | |_) | (_) | (_| |/ /| | ||  __/   <    ║
+          ║  |____/ \___/ \__,_/___|_|\__\___|_|\_\   ║
+          ║                                           ║
+          ║   BOAZJTEK CORE BUILD | REDMI 10C (FOG)   ║
+          ╚═══════════════════════════════════════════╝
+          EOF
+          cd AnyKernel3
+          BUILDDATE=$(date +%Y%m%d)
+          zip -r9 "../BoazJtek-Core-Build-fog-${BUILDDATE}.zip" . -x ".git*" -x "README.md" -x "*.zip"
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoazJtek-Core-Build-fog
+          path: BoazJtek-Core-Build-fog-*.zip
